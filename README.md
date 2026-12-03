@@ -2,105 +2,161 @@
 
 ## Overview
 
-This project implements the Barnes-Hut algorithm for simulating N-body gravitational interactions. The primary goal is to explore and demonstrate performance improvements by transitioning the simulation from a high-level prototype in Python to optimized versions in C with OpenMP for multi-core parallelism, and finally to a massively parallel implementation using CUDA for GPU acceleration.
+This project implements the Barnes-Hut algorithm for simulating 2D N-body gravitational interactions. The goal is to explore performance improvements by moving the simulation from a high-level prototype in Python, to C with OpenMP for multi-core parallelism, and finally to CUDA for GPU acceleration.
 
-The N-body problem is a classical problem in physics and astrophysics that predicts the individual motions of a group of celestial objects interacting gravitationally. The Barnes-Hut algorithm is an approximation algorithm that reduces the computational complexity from O(N^2) to O(N log N) by treating distant groups of particles as single, larger particles.
+The N-body problem predicts the motion of a group of objects interacting gravitationally. Computed directly, every particle interacts with every other one, which costs O(N²) per step. Barnes-Hut reduces this to O(N log N) by placing particles in a quadtree and treating a distant group of particles as a single particle at the group's center of mass.
 
 ## Features
 
-* **Barnes-Hut Algorithm:** Core N-body simulation logic using a quadtree (or octree in 3D, though this project is 2D) to approximate gravitational forces.
-* **Multiple Implementations:**
-    * **Python:** A prototype version for algorithm validation and ease of development.
-    * **C with OpenMP:** A C language refactor focused on performance, utilizing OpenMP for shared-memory parallelism to leverage multi-core CPUs.
-    * **CUDA:** A high-performance version leveraging NVIDIA's CUDA platform for massively parallel computation on GPUs.
-* **Visualization:** The C version includes an SDL2-based visualizer to observe the particle simulation. The Python version uses Matplotlib for animation.
+* **Barnes-Hut algorithm:** a quadtree approximates gravitational forces; the opening angle θ trades accuracy for speed (θ = 0 gives the exact direct sum).
+* **Three implementations:**
+    * **Python:** a prototype for algorithm development.
+    * **C with OpenMP:** shared-memory parallelism across CPU cores.
+    * **CUDA:** force calculation and particle updates on an NVIDIA GPU.
+* **Validation:** both the C and CUDA versions check their forces against an exact O(N²) reference, and the CUDA version checks the GPU against the CPU.
+* **Per-phase timing:** benchmarks report where time goes (tree build, force calculation, memory transfers, integration).
+* **Visualization:** an SDL2 viewer for the C version; Matplotlib animation for the Python version.
 
-## Project Structure
+## Project structure
 
-The repository is organized as follows:
-
+```text
 ├── python_version/         # Python implementation
-│   ├── nbody.py            # Main simulation script with visualization
-│   └── utils.py            # Particle, Node classes, and utility functions
-├── c_version/              # C and OpenMP implementation
-│   ├── main.c              # Main program with SDL2 visualization
-│   ├── nbody.c             # Core simulation logic, can be compiled for non-visual runs
-│   ├── nbody.h             # Header file for C structs and function prototypes
-│   └── timer.h             # Timer utility (borrowed from OpenMP resources)
-├── cuda_version/           # CUDA C++ implementation
-│   ├── nbody.cu            # Main CUDA kernel and host code
-│   ├── nbody.h             # Header file for CUDA structs and function prototypes
-│   └── timer.h             # (Assumed similar timer or CUDA events for timing)
-├── README.md               # This file
-└── requirements.txt        # Python dependencies (consider making this specific to the project)
+│   ├── nbody.py            # Simulation with Matplotlib animation
+│   └── utils.py            # Particle and Node classes, utility functions
+├── c_version/              # C11 + OpenMP implementation
+│   ├── nbody.h             # Data structures, parameters, force traversal
+│   ├── nbody.c             # Tree build, OpenMP force and integration loops, initial conditions
+│   ├── main.c              # Benchmark with per-phase timing
+│   ├── validate.c          # Correctness checks against the exact O(N²) sum
+│   ├── visual.c            # SDL2 viewer
+│   ├── Makefile
+│   └── CHANGELOG.md        # Bugs fixed in the 2.0 rewrite
+├── cuda_version/           # CUDA implementation
+│   ├── nbody.h             # Tree build and flattening (CPU), force function (CPU and GPU), kernels
+│   ├── nbody.cu            # GPU buffers, simulation loop, timing, --validate
+│   ├── Makefile
+│   └── CHANGELOG.md        # Bugs fixed in the 2.0 rewrite
+├── run_all.sh              # Builds both versions, validates, benchmarks; writes results.txt
+├── README.md
+└── requirements.txt        # Python dependencies
+```
 
+## Quick start (Linux / WSL)
+
+```bash
+sudo apt install build-essential libsdl2-dev    # plus nvidia-cuda-toolkit for the CUDA version
+bash run_all.sh                                  # build, validate and benchmark; output in results.txt
+```
 
 ## Implementations
 
-### 1. Python Version
+### 1. Python version
 
-* **Description:** A clear, high-level implementation primarily for algorithm correctness testing and rapid prototyping.
+* **Description:** a high-level implementation for prototyping the algorithm.
 * **Files:** `python_version/nbody.py`, `python_version/utils.py`
-* **Characteristics:** Handles up to approximately N=1000 particles.
-* **Dependencies:**
-    * NumPy
-    * Matplotlib
-    * (Update `requirements.txt` for specific project needs)
-* **To Run:**
+* **Characteristics:** handles up to approximately N = 1,000 particles.
+* **Dependencies:** NumPy, Matplotlib (`pip install -r requirements.txt`)
+* **To run:**
     ```bash
     cd python_version
     python nbody.py
-    # (Follow prompts for number of particles)
+    # Enter the number of particles when prompted
     ```
 
-### 2. C Version with OpenMP
+### 2. C version with OpenMP
 
-* **Description:** A refactor of the Python prototype into C for improved performance, with OpenMP directives added to parallelize computationally intensive loops (force calculation, position updates) across CPU cores.
-* **Files:** `c_version/main.c` (SDL visualization), `c_version/nbody.c`, `c_version/nbody.h`
-* **Characteristics:** Handles up to approximately N=100,000 particles.
-* **Dependencies:**
-    * A C compiler (e.g., GCC)
-    * OpenMP library (usually included with modern GCC)
-    * SDL2 library (for `main.c` visualization)
-* **To Compile & Run (Example with GCC for `main.c`):**
+* **Description:** a C11 implementation with OpenMP parallelizing the force calculation and particle updates across CPU cores.
+* **How it works:**
+    * The quadtree is stored in one array of nodes with integer child indices, reused every step. The root is sized to the bounding box of all particles, so no particle can leave the tree.
+    * Center of mass is computed in one backward pass over the array: children are always created after their parents, so they are finished first.
+    * Forces are computed by an iterative tree walk with an explicit stack. A cell is approximated by its center of mass when `size / distance < θ` and the particle is not inside it.
+    * Particles move with leapfrog (kick-drift-kick) integration and a fixed time step.
+    * Each particle's force is computed by one thread in a fixed order, so results are bitwise identical for any number of threads.
+* **Characteristics:** tested up to N = 100,000 particles.
+* **Dependencies:** GCC (or another C11 compiler with OpenMP), SDL2 for the viewer.
+* **To compile and run:**
     ```bash
     cd c_version
-    # For SDL visualization version:
-    gcc -o nbody_vis main.c nbody.c -lSDL2 -lm -fopenmp -Wall
-    ./nbody_vis <num_threads> <num_particles>
+    make                         # builds nbody and validate
+    make visual                  # builds the SDL2 viewer
 
-    # For non-visual benchmark version (if nbody.c has its own main):
-    # gcc -o nbody_benchmark nbody.c -lm -fopenmp -Wall
-    # ./nbody_benchmark <num_threads> <num_particles>
+    ./validate 8 10000           # <threads> <particles>: correctness checks
+    ./nbody 8 10000 200          # <threads> <particles> <steps> [seed]: benchmark
+    ./visual 8 10000             # <threads> <particles>: Space pauses, Up/Down change speed, Esc quits
     ```
-    *(Please verify and update these compile commands based on your exact setup and how `nbody.c`'s main is structured)*
+    Without `make`:
+    ```bash
+    gcc -std=c11 -O3 -march=native -Wall -Wextra -fopenmp -o nbody main.c nbody.c -lm
+    ```
 
-### 3. CUDA Version
+### 3. CUDA version
 
-* **Description:** The C implementation further optimized by porting the core computational tasks (primarily force calculation and particle updates) to NVIDIA's CUDA platform, enabling execution on a GPU for massive parallelism.
-* **Files:** `cuda_version/nbody.cu`, `cuda_version/nbody.h`
-* **Characteristics:** Designed for significant performance gains with large N, leveraging GPU architecture.
-* **Dependencies:**
-    * NVIDIA CUDA Toolkit (nvcc compiler)
-    * NVIDIA GPU with CUDA support
-* **To Compile & Run (Example with nvcc):**
+* **Description:** the force calculation and particle updates run on the GPU, one thread per particle.
+* **How it works:** each step,
+    1. the CPU builds the quadtree from the current positions with `insert()` / `subdivide()`;
+    2. `flatten_tree()` copies it depth-first into an array of `FlatNode`s with integer child indices, since the GPU cannot follow CPU pointers;
+    3. the flattened tree goes to the GPU, where `calculate_force_kernel` computes forces and `update_positions_kernel` moves the particles;
+    4. the new positions come back to the CPU for the next tree build.
+
+    Threads take particles in tree order, so the threads of a warp handle nearby particles and follow similar paths through the tree. The force function is `__host__ __device__`, so `--validate` runs the identical code on the CPU and compares.
+* **Dependencies:** NVIDIA CUDA Toolkit (nvcc), an NVIDIA GPU.
+* **To compile and run:**
     ```bash
     cd cuda_version
-    nvcc -o nbody_cuda nbody.cu # Add any necessary library links or architecture flags
-    ./nbody_cuda # Add any command line arguments
+    make                                   # or: nvcc -O3 -arch=native -o nbody nbody.cu
+    ./nbody 10000 200 --validate           # [particles] [steps] [seed] [--validate] [--no-order] [--block=N]
     ```
-    *(Please verify and update these compile commands and arguments)*
+    With an older nvcc, replace `-arch=native` with your GPU's compute capability, e.g. `make NVARCH=-arch=sm_86`.
+
+### Simulation parameters
+
+Both C and CUDA versions use the same physics, so their results can be compared. Particles start as a rotating disk, in simulation units with G = 1 and a total mass of 10⁴. Defaults can be changed at compile time, e.g. `make clean && make DEFS="-DTHETA=0.7"`:
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `THETA` | 0.5 | Opening angle; 0 = exact |
+| `DT` | 0.25 | Time step |
+| `SOFTENING` | 5.0 | Keeps forces finite for close particles |
+| `MAX_DEPTH` | 48 | Tree depth limit; particles still sharing a cell there are grouped in one leaf |
+
+## Validation
+
+`c_version/validate` and `cuda_version/nbody --validate` check:
+
+* **θ = 0 against the exact O(N²) sum.** No cell is approximated, so any lost or double-counted particle would show up immediately. Measured error: 4.3 × 10⁻¹⁵, i.e. rounding.
+* **Error grows with θ**, roughly as θ², as expected for a center-of-mass approximation.
+* **Edge cases:** several particles at the same position, and one particle far outside the initial region.
+* **Determinism (C):** 1 thread and N threads give bitwise-identical results.
+* **GPU vs CPU (CUDA):** the same force function on the same tree must agree to rounding.
+* **Energy drift (C):** checks the integrator and time step.
 
 ## Performance
 
-This project demonstrates a clear progression in performance capabilities:
+Accuracy and speed of the C version against the exact O(N²) sum, N = 10,000:
 
-* **Python:** Baseline, suitable for smaller N.
-* **C/OpenMP:** Significant speedup over Python, capable of handling much larger N by utilizing CPU cores.
-* **CUDA:** Aims for the highest performance by offloading parallel computations to the GPU, ideal for very large N.
+| θ | RMS force error | Speed vs exact sum |
+|---|---|---|
+| 0.0 | 4.3 × 10⁻¹⁵ | 0.2× (tree overhead, no approximation) |
+| 0.3 | 4.9 × 10⁻³ | 9× faster |
+| 0.5 | 1.6 × 10⁻² | 21× faster |
+| 1.0 | 7.7 × 10⁻² | 56× faster |
 
-*(Consider adding a small table or graph here with benchmark results: N particles vs. time_per_step for each version, if available.)*
+OpenMP scaling: on a 2-core machine the force phase runs 1.8 to 1.9× faster on 2 threads. The tree build is serial and takes about 11% of single-thread time, which limits 8-thread speedup to about 4.5× (Amdahl's law); parallelizing the build is the next step.
 
-## Acknowledgements
+GPU timings depend on the card; `run_all.sh` measures them, broken down into tree build, flatten, transfers, force kernel and update kernel.
 
-* The `timer.h` utility used in the C and potentially CUDA versions was adapted from OpenMP resources.
+## Changelog
+
+Version 2.0 fixed correctness bugs in both the C and CUDA versions. The most significant:
+
+* The root cell had size 1, so nearly every particle was approximated by the whole system as a single point.
+* Cells were approximated at their geometric center instead of their center of mass.
+* Forces were overwritten instead of summed.
+* The time step was the loop counter, so it grew every step.
+* CUDA: only the root node was copied to the GPU, so device code followed CPU pointers.
+
+See [c_version/CHANGELOG.md](c_version/CHANGELOG.md) and [cuda_version/CHANGELOG.md](cuda_version/CHANGELOG.md) for the full lists.
+
+## References
+
+* J. Barnes and P. Hut, "A hierarchical O(N log N) force-calculation algorithm," *Nature* 324, 446–449 (1986).
