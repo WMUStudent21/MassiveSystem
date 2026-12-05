@@ -1,5 +1,11 @@
 # N-Body Simulation with Barnes-Hut Algorithm: A Performance Study
 
+<p align="center">
+  <img src="docs/nbody.gif" alt="Barnes-Hut simulation of 10,000 particles" width="480">
+  <br><em>10,000 particles, C/OpenMP version (θ = 0.5), 2,000 steps</em>
+   <br>rendered from the C simulation's output
+</p>
+
 ## Overview
 
 This project implements the Barnes-Hut algorithm for simulating 2D N-body gravitational interactions. The goal is to explore performance improvements by moving the simulation from a high-level prototype in Python, to C with OpenMP for multi-core parallelism, and finally to CUDA for GPU acceleration.
