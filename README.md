@@ -161,7 +161,7 @@ Version 2.0 fixed correctness bugs in both the C and CUDA versions. The most sig
 * The time step was the loop counter, so it grew every step.
 * CUDA: only the root node was copied to the GPU, so device code followed CPU pointers.
 
-See [c_version/CHANGELOG.md](c_version/CHANGELOG.md) and [cuda_version/CHANGELOG.md](cuda_version/CHANGELOG.md) for the full lists.
+See [c_version/CHANGELOG.md](c_version/c_version-CHANGELOG.md) and [cuda_version/CHANGELOG.md](cuda_version/cuda_version-CHANGELOG.md) for the full lists.
 
 ## References
 
